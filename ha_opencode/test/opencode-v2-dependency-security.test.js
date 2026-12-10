@@ -20,7 +20,7 @@ async function fixture(t) {
 test("all locked glob/minimatch instances use the reviewed security fixes", () => {
   const manifest = JSON.parse(fs.readFileSync(new URL("package.json", root)));
   const lock = JSON.parse(fs.readFileSync(new URL("package-lock.json", root)));
-  const pins = { glob: "14.0.6", minimatch: "11.0.9" };
+  const pins = { glob: "14.0.6", minimatch: "11.0.12" };
   for (const [name, version] of Object.entries(pins)) {
     assert.equal(manifest.overrides[name], version);
     const entries = Object.entries(lock.packages).filter(([path]) => path.endsWith(`/node_modules/${name}`) || path === `node_modules/${name}`);
