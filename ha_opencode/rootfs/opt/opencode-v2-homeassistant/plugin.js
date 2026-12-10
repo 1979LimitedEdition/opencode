@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin";
+import { randomUUID } from "node:crypto";
 import { resolveExternalServers, validateExternalServers } from "./external-mcp.js";
 import { registerAgentCapabilityContext } from "./agent-capability-context.js";
 import { signBatchApproval } from "../ha-mcp-server/lib/batch-approval.js";
@@ -8,6 +9,7 @@ export const MCP_SERVER_NAME = "homeassistant";
 export const NATIVE_MCP_SERVER_NAME = "homeassistant_native";
 export const CALLER_SECRET_LIBRARY = "/usr/local/lib/opencode-v2-non-dumpable.so";
 const BATCH_TOOL = "homeassistant_patch_config_batch_safe";
+const BATCH_APPROVAL = `${BATCH_TOOL}_digest`;
 const batchCallKey = ({ sessionID, messageID, id }) => JSON.stringify([sessionID, messageID, id]);
 
 const SENSITIVE_SHELL_ENV = new Set([
@@ -254,7 +256,7 @@ export function createSetup({ readSecret = readCallerSecret, resolveExternal = r
       try {
         const canTransform = typeof ctx.tool?.transform === "function";
         const canApprove = canTransform && typeof ctx.tool?.hook === "function" &&
-          typeof ctx.permission?.assert === "function";
+          typeof ctx.permission?.assert === "function" && typeof ctx.permission?.hook === "function";
         const proofs = new Map();
         if ((options.codemode && canTransform) || canApprove) {
           // Nested Code Mode calls do not run the pinned V2 per-tool hooks.
@@ -275,6 +277,14 @@ export function createSetup({ readSecret = readCallerSecret, resolveExternal = r
           }));
         }
         if (canApprove) {
+          const approvals = new Map();
+          registrations.push(await ctx.permission.hook("evaluate", event => {
+            if (event.action !== BATCH_APPROVAL || event.effect === "deny") return;
+            const approval = approvals.get(event.resources[1]);
+            if (!approval || approval.sessionID !== event.sessionID || approval.digest !== event.resources[0]) return;
+            event.effect = "ask";
+            approval.evaluated = true;
+          }));
           registrations.push(await ctx.tool.hook("execute.before", async event => {
             if (event.codemode || event.tool !== BATCH_TOOL || event.input?.action !== "run") return;
             const { queue_sha256, queue_path } = event.input;
@@ -282,13 +292,22 @@ export function createSetup({ readSecret = readCallerSecret, resolveExternal = r
                 typeof queue_path !== "string") {
               throw new Error("Invalid guarded batch digest or path.");
             }
-            await ctx.permission.assert({
-              sessionID: event.sessionID, agent: event.agent,
-              action: "homeassistant_patch_config_batch_safe_digest",
-              resources: [queue_sha256], save: [queue_sha256],
-              metadata: { queue_sha256, queue_path },
-              source: { type: "tool", messageID: event.messageID, id: event.id },
-            });
+            const nonce = `request:${randomUUID()}`;
+            const approval = { sessionID: event.sessionID, digest: queue_sha256, evaluated: false };
+            if (approvals.size >= 128) throw new Error("Too many pending guarded batch approvals.");
+            approvals.set(nonce, approval);
+            try {
+              await ctx.permission.assert({
+                sessionID: event.sessionID, agent: event.agent,
+                action: BATCH_APPROVAL,
+                resources: [queue_sha256, nonce], save: [],
+                metadata: { queue_sha256, queue_path },
+                source: { type: "tool", messageID: event.messageID, id: event.id },
+              });
+              if (!approval.evaluated) throw new Error("Guarded batch approval did not reach native evaluation.");
+            } finally {
+              approvals.delete(nonce);
+            }
             // Bound abandoned calls; eviction fails closed.
             if (proofs.size >= 128) proofs.delete(proofs.keys().next().value);
             proofs.set(batchCallKey(event), signBatchApproval(callerSecret, queue_sha256, queue_path));

@@ -223,9 +223,12 @@ describe("Home Assistant OpenCode V2 plugin", () => {
         async transform() { return { async dispose() { disposed.push("tool"); throw new Error("synthetic disposal failure"); } }; },
         async hook() { throw new Error("synthetic hook failure"); },
       },
-      permission: { assert() { assert.fail("registration must not request approval"); } },
+      permission: {
+        async hook() { return { async dispose() { disposed.push("permission"); } }; },
+        assert() { assert.fail("registration must not request approval"); },
+      },
     }), /security registration failed; plugin rollback also failed/);
-    assert.deepEqual(disposed, ["tool", "mcp"]);
+    assert.deepEqual(disposed, ["permission", "tool", "mcp"]);
   });
 
   it("registers native Home Assistant as a second MCP with the same in-memory bearer", async () => {

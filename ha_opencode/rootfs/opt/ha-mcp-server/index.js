@@ -277,8 +277,8 @@ function shouldLog(level) {
   return getLogLevelIndex(level) >= getLogLevelIndex(currentLogLevel);
 }
 
-function sendLog(level, logger, data) {
-  if (shouldLog(level)) {
+function sendLog(level, logger, data, { audit = false } = {}) {
+  if (audit || shouldLog(level)) {
     // Log notifications are sent via server.notification
     // For now, we log to stderr which the client can capture
     console.error(JSON.stringify({
@@ -2993,13 +2993,13 @@ const TOOLS = [
 
   {
     name: "patch_config_batch_safe",
-    description: "Start or resume a model-free serial batch of reviewed patch_config_safe requests. Obtain native approval for the exact queue SHA-256; never use an ongoing approval for a different digest. The private JSON queue must be under backups/. Returns immediately; status reports durable progress. Stops on drift or uncertain writer recovery. Does not reload Home Assistant.",
+    description: "Start or resume a model-free serial batch of reviewed patch_config_safe requests. Every run requires fresh native approval for the exact queue SHA-256. The private JSON queue must be under backups/. Returns immediately; status verifies completed entries and recovery evidence when the reviewed queue path is known. Stops on drift or uncertain writer recovery. Does not reload Home Assistant.",
     inputSchema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["run", "status"] },
         queue_sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
-        queue_path: { type: "string", description: "Required for run: reviewed queue path relative to /homeassistant." },
+        queue_path: { type: "string", description: "Reviewed queue path relative to /homeassistant. Required for run and for verifying older receipts that do not store it." },
       },
       required: ["action", "queue_sha256"], additionalProperties: false,
     },
@@ -5346,10 +5346,14 @@ async function handleToolCall(request, observeWrite, authorization) {
         if (args.action === "run" && !verifyBatchApproval(authorization, args)) {
           throw new Error("Guarded batch run requires a valid exact-digest approval proof.");
         }
+        if (args.action === "run") {
+          sendLog("info", "config", { action: "guarded_batch_approval_accepted", queue_sha256: args.queue_sha256 },
+            { audit: true });
+        }
         throwIfRequestCancelled();
         let data;
         try {
-          data = args.action === "status" ? configPatchBatch.status(args.queue_sha256) :
+          data = args.action === "status" ? configPatchBatch.status(args.queue_sha256, args.queue_path) :
             withRequestSignal(undefined, () => configPatchBatch.start(args.queue_sha256, args.queue_path));
         } catch (error) {
           // Filesystem exceptions and malformed JSON may embed private data.

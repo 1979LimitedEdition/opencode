@@ -39,6 +39,7 @@ async function fixture(existing = null, state = {}, http = false) {
   const client = new Client({ name: "safe-write-test", version: "1.0.0" });
   const cleanup = { client, root };
   fixtures.push(cleanup);
+  let logs = "";
   let transport;
   if (http) {
     const secretFile = join(root, "secret");
@@ -46,7 +47,8 @@ async function fixture(existing = null, state = {}, http = false) {
     const child = cleanup.child = fork(entry, [], { execArgv, env: { ...env,
       OPENCODE_MCP_TRANSPORT: "streamable-http", OPENCODE_MCP_SIDECAR_PORT: "0",
       OPENCODE_MCP_SIDECAR_SECRET_FILE: secretFile,
-    }, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    }, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    child.stderr.on("data", chunk => { logs += chunk; });
     const [port] = await once(child, "message", { signal: AbortSignal.timeout(4000) });
     transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
       requestInit: { headers: { authorization: `Bearer ${secret}` } },
@@ -58,6 +60,7 @@ async function fixture(existing = null, state = {}, http = false) {
   return {
     root,
     target,
+    logs: () => logs,
     batch: async args => {
       const result = await client.callTool({ name: "patch_config_batch_safe", arguments: args });
       return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
@@ -102,6 +105,14 @@ describe("safe-write MCP integration (synthetic filesystem and HA)", () => {
     expect((await f.batch(approved)).status).toBe("started");
     expect(await f.batch(approved)).toMatch(/requires a valid exact-digest approval proof/);
     await expect.poll(async () => (await f.batch({ queue_sha256: args.queue_sha256, action: "status" })).status).toBe("complete");
+    expect(await f.batch({ queue_sha256: args.queue_sha256, action: "status" })).toMatchObject({
+      verification: { status: "verified", completed: 1 },
+    });
+    const audits = f.logs().split("\n").filter(line => line.includes('"action":"guarded_batch_approval_accepted"'));
+    expect(audits.map(line => JSON.parse(line).data)).toEqual([{
+      action: "guarded_batch_approval_accepted", queue_sha256: args.queue_sha256,
+    }]);
+    expect(f.logs()).not.toContain(approved.approval_proof);
     expect(await readFile(f.target, "utf8")).toBe(patchedYaml);
     expect((await f.trace()).filter(event => event.operation === "check_config")).toHaveLength(1);
     expect((await f.trace()).some(event => event.operation === "open_write" && event.path.endsWith(".bak"))).toBe(true);

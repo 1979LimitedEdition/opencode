@@ -27,12 +27,16 @@ workflows.
 2. Compute SHA-256 over the exact file bytes. Call `patch_config_batch_safe`
    with `action: "run"`, `queue_path` relative to `/homeassistant`, and
    `queue_sha256`. Review the digest in the native OpenCode permission prompt
-   and approve that digest. A saved approval is scoped to that digest only.
+   and approve that digest once. Each run asks again, even for the same digest;
+   OpenChamber Safety and Auto modes leave this approval for the user.
    The sidecar rejects runs without a fresh, single-use proof from that
    permission check. Hosts without the approval hook can still read status.
 3. The sidecar returns after accepting the job and holds an exclusive batch
    lock while it works. No model is called between entries. Check progress
-   using `action: "status"` and the same `queue_sha256`. The sidecar stores its
+   using `action: "status"` and the same `queue_sha256`. For older receipts,
+   supply the reviewed `queue_path` too. Check for `verification.status: "verified"`;
+   this rechecks the queue, completed files, recovery copies, and journals without
+   changing anything. The sidecar stores its
    private receipt under `/homeassistant/.opencode-config-batches/`. A completed
    receipt proves guarded file writes or recovery verification, not dashboard
    rendering or runtime activation. No Core restart or reload is performed.

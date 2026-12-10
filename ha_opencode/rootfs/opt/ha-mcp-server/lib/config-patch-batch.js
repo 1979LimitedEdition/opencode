@@ -89,29 +89,43 @@ export function createConfigPatchBatch({ root, apply, validate }) {
     return state;
   }
 
-  function status(sha) {
+  function status(sha, path) {
     if (typeof sha !== "string" || !digest.test(sha)) fail("invalid_queue_digest");
     const state = load(sha);
+    const queuePath = path ?? state?.queue_path;
+    let verification = { status: "queue_path_required" };
+    if (queuePath !== undefined) {
+      const queue = readQueue(sha, queuePath);
+      if (state && state.total !== queue.length) fail("invalid_checkpoint");
+      const completed = state?.completed ?? [];
+      for (const [index, revision] of completed.entries()) {
+        const entry = queue[index];
+        if (revision !== entry.expected_candidate ||
+            store.revision(join(root, entry.file_path)) !== revision) fail("completed_entry_drift");
+        if (!savedEvidence(entry)) fail("completed_entry_without_verified_recovery");
+      }
+      verification = { status: "verified", completed: completed.length };
+    }
     return {
       queue_sha256: sha,
       status: active.get(sha) ?? (!state ? "not_started" :
         state.completed.length === state.total ? "complete" : "resume_required"),
       completed: state?.completed.length ?? 0,
       total: state?.total ?? null,
+      verification,
       ...(state?.reason && { reason: state.reason }),
       ...(state && { checkpoint: file(sha) }),
     };
   }
 
-  function start(sha, path) {
-    if (typeof sha !== "string" || !digest.test(sha)) fail("invalid_queue_digest");
+  function readQueue(sha, path) {
     if (!safeParts(path) || !path.startsWith("backups/") || !path.endsWith(".json")) fail("invalid_queue_path");
     const { bytes } = store.snapshot(join(root, path));
     if (!bytes || bytes.length > 1024 * 1024 || hash(bytes) !== sha) fail("queue_digest_mismatch");
     const parsed = JSON.parse(bytes);
     if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 128) fail("invalid_queue_size");
     const paths = new Set();
-    const queue = parsed.map(item => {
+    return parsed.map(item => {
       if (!item || Object.keys(item).some(key =>
         !["route", "file_path", "edits", "expected_revision", "expected_candidate"].includes(key)) ||
         !safeParts(item.file_path) || !/\.ya?ml$/i.test(item.file_path) || paths.has(item.file_path) ||
@@ -122,6 +136,11 @@ export function createConfigPatchBatch({ root, apply, validate }) {
       const { route, ...request } = item;
       return request;
     });
+  }
+
+  function start(sha, path) {
+    if (typeof sha !== "string" || !digest.test(sha)) fail("invalid_queue_digest");
+    const queue = readQueue(sha, path);
     privateDirectory(directory, true);
     const fd = fs.openSync(join(directory, "lock"),
       fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
@@ -157,11 +176,12 @@ export function createConfigPatchBatch({ root, apply, validate }) {
         else if (!savedEvidence(entry)) fail("candidate_without_verified_recovery");
       }
       if (state.completed.length === queue.length) {
-        const result = status(sha);
+        const result = status(sha, path);
         fs.closeSync(fd);
         return result;
       }
       delete state.reason;
+      state.queue_path = path;
       checkpoint(sha, state);
       active.set(sha, "running");
       setImmediate(async () => {

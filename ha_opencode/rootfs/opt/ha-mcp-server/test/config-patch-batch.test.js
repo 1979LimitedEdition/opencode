@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSafeConfigWriter } from "../lib/safe-config-store.js";
@@ -47,6 +47,36 @@ it("checks the exact queue bytes and preflights drift before making any write", 
   writeFileSync(join(root, "b.yaml"), "value: drift\n");
   expect(() => runner.start(digest, path)).toThrow("source_drift");
   expect(calls).toEqual([]);
+});
+
+it("rechecks old receipts, completed files, original copies and journals without a batch run", async () => {
+  const { root, digest, entries, calls, batch } = fixture();
+  const runner = batch();
+  expect(runner.start(digest, path).status).toBe("started");
+  await expect.poll(() => runner.status(digest).status).toBe("complete");
+  const checkpoint = join(root, ".opencode-config-batches", `${digest}.json`);
+  const old = JSON.parse(readFileSync(checkpoint));
+  delete old.queue_path;
+  writeFileSync(checkpoint, JSON.stringify(old));
+  expect(runner.status(digest).verification.status).toBe("queue_path_required");
+  expect(runner.status(digest, path).verification).toEqual({ status: "verified", completed: 2 });
+  const queue = join(root, path);
+  const queueBytes = readFileSync(queue);
+  writeFileSync(queue, Buffer.concat([queueBytes, Buffer.from("\n")]));
+  expect(() => runner.status(digest, path)).toThrow("queue_digest_mismatch");
+  writeFileSync(queue, queueBytes);
+  const target = join(root, entries[0].file_path);
+  writeFileSync(target, source);
+  expect(() => runner.status(digest, path)).toThrow("completed_entry_drift");
+  writeFileSync(target, candidate);
+  const recovery = join(root, ".opencode-safe-write-backups");
+  const backup = join(recovery, readdirSync(recovery).find(name => name.endsWith(".bak")));
+  writeFileSync(backup, "changed");
+  expect(() => runner.status(digest, path)).toThrow("invalid_writer_backup");
+  writeFileSync(backup, source);
+  rmSync(backup.replace(/\.bak$/, ".json"));
+  expect(() => runner.status(digest, path)).toThrow("completed_entry_without_verified_recovery");
+  expect(calls).toEqual(["a.yaml", "b.yaml"]);
 });
 
 it("locks out a second runner and records each validated write before the next", async () => {

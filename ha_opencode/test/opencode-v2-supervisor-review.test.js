@@ -108,7 +108,9 @@ for (const codemode of [false, true]) test(`pinned runtime reports reader tools 
       permissions: [
         { action: "*", resource: "*", effect: "allow" },
         ...buildManagedConfig().permissions.filter(rule =>
-          rule.action === `homeassistant_${names[3]}` || rule.action === `homeassistant_${batch}_digest`),
+          rule.action === `homeassistant_${names[3]}`),
+        { action: `homeassistant_${batch}_digest`, resource: "b".repeat(64), effect: "allow" },
+        { action: `homeassistant_${batch}_digest`, resource: "d".repeat(64), effect: "deny" },
       ],
       agents: { "fixture-reader": { mode: "primary", permissions: buildReadOnlyPermissions() } },
       providers: { fixture: { name: "Fixture", package: "@opencode/ai/providers/openai-compatible",
@@ -224,7 +226,9 @@ for (const codemode of [false, true]) test(`pinned runtime reports reader tools 
       for (let i = 0; i < 100; i++) {
         const pending = (await client.permission.list({ sessionID: session.id }))[0];
         if (pending) {
-          assert.deepEqual(pending.resources, [args.queue_sha256], "approval must be scoped to the exact digest");
+          assert.equal(pending.resources[0], args.queue_sha256, "approval must display the exact digest");
+          assert.match(pending.resources[1], /^request:[a-f0-9-]{36}$/);
+          assert.deepEqual(pending.save, []);
           assert.equal(calls.filter(name => name === batch).length, previousCalls, "unapproved batch must not reach MCP");
           return pending;
         }
@@ -241,10 +245,12 @@ for (const codemode of [false, true]) test(`pinned runtime reports reader tools 
     await wait();
     const batchResult = lastResult();
     assert.equal(JSON.parse(batchResult).queue_sha256, batchArgs.queue_sha256, batchResult);
-    const different = await expectBatchApproval({ ...batchArgs, queue_sha256: "c".repeat(64) }, 1);
-    await client.permission.reply({ sessionID: session.id, requestID: different.id, decision: "reject" });
+    const same = await expectBatchApproval(batchArgs, 1);
+    assert.notEqual(same.resources[1], accepted.resources[1]);
+    await client.permission.reply({ sessionID: session.id, requestID: same.id, decision: "reject" });
     await wait();
-    assert.equal(calls.filter(name => name === batch).length, 1, "saved approval must not cover a different digest");
+    await call(batch, { ...batchArgs, queue_sha256: "d".repeat(64) });
+    assert.equal(calls.filter(name => name === batch).length, 1, "an attempted saved approval or hard deny must not reach MCP");
   } finally {
     if (backend && backend.exitCode === null && backend.signalCode === null) {
       const exited = once(backend, "exit"); backend.kill("SIGTERM");

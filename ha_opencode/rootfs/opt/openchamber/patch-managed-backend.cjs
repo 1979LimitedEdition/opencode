@@ -34,6 +34,35 @@ patch("../../runtime.ts", "const CLIENT_PAIRING_SESSIONS_FILE_PATH = path.join(O
   "const CLIENT_PAIRING_SESSIONS_FILE_PATH = path.join(process.env.OPENCHAMBER_AUTH_DIR || OPENCHAMBER_DATA_DIR, 'client-pairing-sessions.json');");
 patch("../ui-auth/ui-auth.ts", "const JWT_SECRET_FILE = path.join(OPENCHAMBER_DATA_DIR, 'jwt-secret');",
   "const JWT_SECRET_FILE = path.join(process.env.OPENCHAMBER_AUTH_DIR || OPENCHAMBER_DATA_DIR, 'jwt-secret');");
+patch("../permission-auto-accept/runtime.ts",
+  "    if (mode === 'ask') return 'ignored';\n    if (mode === 'safety') {",
+  `    if (mode === 'ask') return 'ignored';
+    if (permission.action === 'homeassistant_patch_config_batch_safe_digest' ||
+        permission.permission === 'homeassistant_patch_config_batch_safe_digest') return 'held';
+    if (mode === 'safety') {`);
+patch("../permission-auto-accept/runtime.test.js", "describe('permission auto-accept runtime', () => {",
+  `describe('permission auto-accept runtime', () => {
+  it.each(['auto', 'safety'])('leaves guarded batch approvals visible in %s mode', async (mode) => {
+    const fetchImpl = vi.fn(async () => new Response('[]'));
+    const evaluatePermission = vi.fn(async () => ({ action: 'accept' }));
+    const broadcastGlobalUiEvent = vi.fn();
+    const { runtime, emit } = createRuntime({
+      stored: { permissionAutoAccept: { sessions: { root: mode } } },
+      fetchImpl, evaluatePermission, broadcastGlobalUiEvent,
+    });
+    await runtime.load();
+    const action = 'homeassistant_patch_config_batch_safe_digest';
+    emit({ type: 'permission.asked', properties: { id: 'native', sessionID: 'root', action } });
+    emit({ type: 'permission.asked', properties: { id: 'legacy', sessionID: 'root', permission: action } });
+    await flush();
+    expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('/reply'))).toBe(false);
+    expect(evaluatePermission).not.toHaveBeenCalled();
+    for (const permissionId of ['native', 'legacy']) {
+      expect(broadcastGlobalUiEvent).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'openchamber:permission-auto-accept.left-for-user', properties: expect.objectContaining({ permissionId }),
+      }));
+    }
+  });`);
 // A changed late anchor must not leave credentials or lifecycle half-patched.
 for (const [target, source] of changes) fs.writeFileSync(target, source);
 console.log("OpenChamber uses the app-owned backend and process-private authentication");

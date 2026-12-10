@@ -63,7 +63,7 @@ RUN --mount=type=bind,source=test/openchamber-managed-history.test.ts,target=/op
     cd packages/ui && bun test src/components/session/project-import/managedHistory.test.ts src/components/session/project-import/openCodeProjectCandidates.test.ts
 RUN --mount=type=bind,source=test/openchamber-provider-signin.test.tsx,target=/opt/openchamber-preview/packages/ui/src/components/sections/providers/ha-provider-signin.test.tsx,readonly \
     cd packages/ui && bun test src/components/sections/providers/ha-provider-signin.test.tsx
-RUN timeout --signal=TERM --kill-after=10s 180s bun run --cwd packages/web test server/lib/git server/lib/opencode-trust server/opencode-trust-proxy.test.js
+RUN timeout --signal=TERM --kill-after=10s 180s bun run --cwd packages/web test server/lib/git server/lib/opencode-trust server/opencode-trust-proxy.test.js server/lib/permission-auto-accept
 COPY rootfs/opt/openchamber/patch-ingress.js /tmp/patch-ingress.cjs
 RUN node /tmp/patch-ingress.cjs /opt/openchamber-preview/packages/web
 RUN rm -rf node_modules packages/*/node_modules \
