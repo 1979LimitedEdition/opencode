@@ -56,6 +56,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { startAuthenticatedStreamableHttp } from "./lib/authenticated-streamable-http.js";
+import { createBatchApprovalVerifier } from "./lib/batch-approval.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -4360,7 +4361,9 @@ const configPatchBatch = createConfigPatchBatch({
   },
 });
 
-async function handleToolCall(request, observeWrite) {
+const verifyBatchApproval = createBatchApprovalVerifier();
+
+async function handleToolCall(request, observeWrite, authorization) {
   const { name, arguments: args } = request.params;
   sendLog("info", "mcp-server", { action: "call_tool", tool: name });
 
@@ -5335,9 +5338,13 @@ async function handleToolCall(request, observeWrite) {
       // === SAFE CONFIG WRITER ===
       case "patch_config_batch_safe": {
         if (!isToolAvailable("patch_config_safe") || !args ||
-            Object.keys(args).some(key => !["action", "queue_path", "queue_sha256"].includes(key)) ||
+            Object.keys(args).some(key => !["action", "queue_path", "queue_sha256",
+              ...(args.action === "run" ? ["approval_proof"] : [])].includes(key)) ||
             !["run", "status"].includes(args.action)) {
           throw new Error("Invalid or unavailable guarded batch request.");
+        }
+        if (args.action === "run" && !verifyBatchApproval(authorization, args)) {
+          throw new Error("Guarded batch run requires a valid exact-digest approval proof.");
         }
         throwIfRequestCancelled();
         let data;
@@ -7097,7 +7104,7 @@ async function handleToolCall(request, observeWrite) {
 }
 
 registerRequestHandler(CallToolRequestSchema, (request, extra) =>
-  withRequestSignal(extra.signal, () => handleToolCall(request))
+  withRequestSignal(extra.signal, () => handleToolCall(request, undefined, extra.requestInfo?.headers.authorization))
 );
 
 // --- List Resources ---

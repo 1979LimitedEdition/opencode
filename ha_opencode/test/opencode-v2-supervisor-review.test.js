@@ -11,16 +11,21 @@ import { test } from "node:test";
 import { OpenCode } from "../rootfs/opt/opencode-v2-homeassistant/node_modules/@opencode/client/dist/promise/index.js";
 import { buildReadOnlyPermissions, buildManagedConfig } from "../rootfs/opt/opencode-v2-homeassistant/managed-config.js";
 import { createSupervisorAppManager } from "../rootfs/opt/ha-mcp-server/lib/supervisor-app-management.js";
+import { createBatchApprovalVerifier } from "../rootfs/opt/ha-mcp-server/lib/batch-approval.js";
 
 const runtime = fileURLToPath(new URL("../rootfs/opt/opencode-v2-homeassistant/", import.meta.url));
 const names = ["get_agent_capabilities", "supervisor_app_inspect", "supervisor_app_preview", "supervisor_app_apply"];
 const batch = "patch_config_batch_safe";
 const tools = [...names, batch].map(name => ({ name, description: name,
-  inputSchema: { type: "object", properties: {}, additionalProperties: true } }));
+  inputSchema: name === batch ? {
+    type: "object", properties: { action: { type: "string" }, queue_sha256: { type: "string" },
+      queue_path: { type: "string" } }, additionalProperties: false,
+  } : { type: "object", properties: {}, additionalProperties: true } }));
 
 for (const codemode of [false, true]) test(`pinned runtime reports reader tools and transfers a preview to Build with separate approval (Code Mode ${codemode})`, { timeout: 45000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "supervisor-review-v2-"));
   const generations = [], nextCalls = [], calls = [];
+  const verifyApproval = createBatchApprovalVerifier();
   let backend, saves = 0;
   const info = { slug: "other", name: "Example", version: "1", state: "started",
     options: { enabled: false }, schema: [{ name: "enabled", type: "boolean" }] };
@@ -44,6 +49,10 @@ for (const codemode of [false, true]) test(`pinned runtime reports reader tools 
       case "tools/list": result = { tools }; break;
       case "tools/call": {
         const { name, arguments: args } = message.params;
+        if (name === batch && args.action === "run" && !verifyApproval(req.headers.authorization, args)) {
+          result = { isError: true, content: [{ type: "text", text: "Missing or invalid approval proof" }] };
+          break;
+        }
         calls.push(name);
         const data = name === names[0]
           ? { mcp: { scope: "configured_server_catalogue", tools: names.length, tool_names: names } }
@@ -230,7 +239,8 @@ for (const codemode of [false, true]) test(`pinned runtime reports reader tools 
     const accepted = await expectBatchApproval();
     await client.permission.reply({ sessionID: session.id, requestID: accepted.id, decision: "always" });
     await wait();
-    assert.equal(JSON.parse(lastResult()).queue_sha256, batchArgs.queue_sha256);
+    const batchResult = lastResult();
+    assert.equal(JSON.parse(batchResult).queue_sha256, batchArgs.queue_sha256, batchResult);
     const different = await expectBatchApproval({ ...batchArgs, queue_sha256: "c".repeat(64) }, 1);
     await client.permission.reply({ sessionID: session.id, requestID: different.id, decision: "reject" });
     await wait();

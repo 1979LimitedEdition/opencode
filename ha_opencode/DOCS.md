@@ -28,6 +28,8 @@ workflows.
    with `action: "run"`, `queue_path` relative to `/homeassistant`, and
    `queue_sha256`. Review the digest in the native OpenCode permission prompt
    and approve that digest. A saved approval is scoped to that digest only.
+   The sidecar rejects runs without a fresh, single-use proof from that
+   permission check. Hosts without the approval hook can still read status.
 3. The sidecar returns after accepting the job and holds an exclusive batch
    lock while it works. No model is called between entries. Check progress
    using `action: "status"` and the same `queue_sha256`. The sidecar stores its
