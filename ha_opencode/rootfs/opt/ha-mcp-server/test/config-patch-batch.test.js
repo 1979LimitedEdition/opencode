@@ -59,17 +59,27 @@ it("rechecks old receipts, completed files, original copies and journals without
   delete old.queue_path;
   writeFileSync(checkpoint, JSON.stringify(old));
   expect(runner.status(digest).verification.status).toBe("queue_path_required");
+  const recovery = join(root, ".opencode-safe-write-backups");
+  for (let index = 0; index < 260; index++) {
+    const name = `11111111-1111-4111-8111-${index.toString(16).padStart(12, "0")}.json`;
+    writeFileSync(join(recovery, name), JSON.stringify({
+      format: "ha-safe-write/v1", status: "saved", path: "unrelated.yaml",
+    }), { mode: 0o600 });
+  }
+  const inventory = readdirSync(recovery);
+  expect(inventory.length).toBeGreaterThan(256);
   expect(runner.status(digest, path).verification).toEqual({ status: "verified", completed: 2 });
+  expect(readdirSync(recovery)).toEqual(inventory);
   const queue = join(root, path);
   const queueBytes = readFileSync(queue);
   writeFileSync(queue, Buffer.concat([queueBytes, Buffer.from("\n")]));
   expect(() => runner.status(digest, path)).toThrow("queue_digest_mismatch");
+  expect(() => runner.start(hash(readFileSync(queue)), path)).toThrow("writer_inventory_needs_review");
   writeFileSync(queue, queueBytes);
   const target = join(root, entries[0].file_path);
   writeFileSync(target, source);
   expect(() => runner.status(digest, path)).toThrow("completed_entry_drift");
   writeFileSync(target, candidate);
-  const recovery = join(root, ".opencode-safe-write-backups");
   const backup = join(recovery, readdirSync(recovery).find(name => name.endsWith(".bak")));
   writeFileSync(backup, "changed");
   expect(() => runner.status(digest, path)).toThrow("invalid_writer_backup");

@@ -52,27 +52,61 @@ export function createConfigPatchBatch({ root, apply, validate }) {
     }
   }
 
+  function readJournal(name) {
+    if (!/^[a-f0-9-]{36}\.json$/.test(name)) return null;
+    const record = store.snapshot(join(recovery, name));
+    if (!record.bytes || record.info.uid !== process.getuid() || (record.info.mode & 0o777) !== 0o600) {
+      fail("unsafe_writer_journal");
+    }
+    const data = JSON.parse(record.bytes);
+    return data.format === "ha-safe-write/v1" && data.status === "saved" ? data : null;
+  }
+
+  function matchesJournal(data, entry) {
+    return data.path === entry.file_path && data.before === entry.expected_revision &&
+      data.after === entry.expected_candidate;
+  }
+
+  function verifyRecoveryCopy(name, data) {
+    const backup = name.replace(/\.json$/, ".bak");
+    if (data.backup !== `.opencode-safe-write-backups/${backup}`) fail("invalid_writer_backup");
+    const copy = store.snapshot(join(recovery, backup));
+    if (copy.revision !== data.before || copy.info.uid !== process.getuid() ||
+        (copy.info.mode & 0o777) !== 0o600) fail("invalid_writer_backup");
+    return true;
+  }
+
   function savedEvidence(entry) {
     if (!privateDirectory(recovery, false)) return false;
     const names = fs.readdirSync(recovery);
     if (names.length > 256) fail("writer_inventory_needs_review");
     return names.some(name => {
-      if (!/^[a-f0-9-]{36}\.json$/.test(name)) return false;
-      const record = store.snapshot(join(recovery, name));
-      if (!record.bytes || record.info.uid !== process.getuid() || (record.info.mode & 0o777) !== 0o600) {
-        fail("unsafe_writer_journal");
-      }
-      const data = JSON.parse(record.bytes);
-      if (data.format !== "ha-safe-write/v1" || data.status !== "saved" ||
-          data.path !== entry.file_path || data.before !== entry.expected_revision ||
-          data.after !== entry.expected_candidate) return false;
-      const backup = name.replace(/\.json$/, ".bak");
-      if (data.backup !== `.opencode-safe-write-backups/${backup}`) fail("invalid_writer_backup");
-      const copy = store.snapshot(join(recovery, backup));
-      if (copy.revision !== data.before || copy.info.uid !== process.getuid() ||
-          (copy.info.mode & 0o777) !== 0o600) fail("invalid_writer_backup");
-      return true;
+      const data = readJournal(name);
+      return data && matchesJournal(data, entry) && verifyRecoveryCopy(name, data);
     });
+  }
+
+  // Older checkpoints contain revision hashes but no journal IDs. Search once
+  // without applying the writer's tighter inventory limit or changing records.
+  function verifyCompletedRecovery(entries) {
+    if (entries.length === 0) return;
+    if (!privateDirectory(recovery, false)) fail("completed_entry_without_verified_recovery");
+    const remaining = new Map(entries.map(entry => [entry.file_path, entry]));
+    const dir = fs.opendirSync(recovery);
+    try {
+      for (let scanned = 0; remaining.size; scanned++) {
+        const item = dir.readSync();
+        if (!item) fail("completed_entry_without_verified_recovery");
+        if (scanned >= 4096) fail("recovery_verification_inventory_needs_review");
+        const data = readJournal(item.name);
+        const entry = data && remaining.get(data.path);
+        if (!entry || !matchesJournal(data, entry)) continue;
+        verifyRecoveryCopy(item.name, data);
+        remaining.delete(data.path);
+      }
+    } finally {
+      dir.closeSync();
+    }
   }
 
   function load(sha) {
@@ -102,8 +136,8 @@ export function createConfigPatchBatch({ root, apply, validate }) {
         const entry = queue[index];
         if (revision !== entry.expected_candidate ||
             store.revision(join(root, entry.file_path)) !== revision) fail("completed_entry_drift");
-        if (!savedEvidence(entry)) fail("completed_entry_without_verified_recovery");
       }
+      verifyCompletedRecovery(queue.slice(0, completed.length));
       verification = { status: "verified", completed: completed.length };
     }
     return {
