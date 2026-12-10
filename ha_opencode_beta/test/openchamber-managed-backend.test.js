@@ -17,6 +17,8 @@ const sources = {
   "server/lib/opencode/proxy.ts": "if (!hasParsedBodyValue(req.body) && originalContentLength <= 0) return null;\nproxyReq.removeHeader('transfer-encoding');\nproxyReq.setHeader('content-length', String(body.length));",
   "server/runtime.ts": "const REMOTE_CLIENTS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'remote-clients.json');\nconst CLIENT_PAIRING_SESSIONS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'client-pairing-sessions.json');",
   "server/lib/ui-auth/ui-auth.ts": "const JWT_SECRET_FILE = path.join(OPENCHAMBER_DATA_DIR, 'jwt-secret');",
+  "server/lib/permission-auto-accept/runtime.ts": "    if (mode === 'ask') return 'ignored';\n    if (mode === 'safety') {",
+  "server/lib/permission-auto-accept/runtime.test.js": "describe('permission auto-accept runtime', () => {",
 };
 
 function fixture(t) {
@@ -43,6 +45,9 @@ test("patches the injected-env setter without duplicating upstream proxy framing
   for (const file of ["server/runtime.ts", "server/lib/ui-auth/ui-auth.ts"]) {
     assert.match(read(root, file), /process\.env\.OPENCHAMBER_AUTH_DIR \|\| OPENCHAMBER_DATA_DIR/);
   }
+  const approval = read(root, "server/lib/permission-auto-accept/runtime.ts");
+  assert.match(approval, /permission\.action === 'homeassistant_patch_config_batch_safe_digest' \|\|\s*permission\.permission === 'homeassistant_patch_config_batch_safe_digest'\) return 'held';\s*if \(mode === 'safety'\)/);
+  assert.match(read(root, "server/lib/permission-auto-accept/runtime.test.js"), /it\.each\(\['auto', 'safety'\]\)\('leaves guarded batch approvals visible/);
 });
 
 test("late source drift rejects every write, including credentials and lifecycle", (t) => {
