@@ -48,6 +48,27 @@ workflows.
    lock without inspecting its transaction journal and recovery copy. Do not
    rewrite the queue or retry against new hashes without a fresh review.
 
+### Recovery verification runbook
+
+To check a previously completed batch, call `patch_config_batch_safe` with
+`action: "status"`, the original `queue_sha256`, and the reviewed `queue_path`.
+Check for `status: "complete"`, `verification.status: "verified"`, and a
+`completed` count equal to the reviewed queue length. This checks the current
+queue and completed files against the receipt, including matching recovery copies
+and saved journals. It does not rerun the batch, write files, or reload Home Assistant.
+
+The read-only check scans up to 4,096 recovery-directory entries when finding
+legacy journal matches. The stricter 256-entry writer and resume guards are
+unchanged. If verification reports missing, altered, or unsafe evidence, or
+needs inventory review, retain the records and investigate; do not retry `run`
+or delete files to make verification pass.
+
+The separate Guarded Batch deployment from `277e7d0` returned
+`verification.status: "verified"` and `completed: 2` for its existing smoke
+queue after an in-place rebuild. Fresh native approval and resistance to saved
+or automatic approvals were verified by regression tests, not by another live
+write. The historical absence of a visible prompt was not conclusively attributed.
+
 **Installation and rollback:** This tool is shipped in the managed add-on image;
 there is no supported hot patch for an installed sidecar. Install only a
 Supervisor release that lists the feature. From outside OpenCode, create a
