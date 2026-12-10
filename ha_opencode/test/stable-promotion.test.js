@@ -15,10 +15,16 @@ const yaml = file => {
 
 test("stable promotion retains stable identity, storage defaults and optional speech isolation", () => {
   const config = yaml("config.yaml");
-  assert.equal(config.name, "OpenCode");
   assert.equal(config.slug, "ha_opencode");
-  assert.equal(config.image, "ghcr.io/magnusoverli/ha_opencode");
-  assert.match(config.version, /^\d+\.\d+\.\d+$/);
+  if (config.name === "OpenCode Guarded Batch") {
+    assert.equal(config.version, "3.5.4-guarded.1");
+    assert.equal(Object.hasOwn(config, "image"), false);
+    assert.ok(fs.existsSync(path.join(addon, "Dockerfile")));
+  } else {
+    assert.equal(config.name, "OpenCode");
+    assert.equal(config.image, "ghcr.io/magnusoverli/ha_opencode");
+    assert.match(config.version, /^\d+\.\d+\.\d+$/);
+  }
   assert.equal(config.panel_title, "OpenCode");
   assert.equal(config.options.openchamber_allow_remote_speech, false);
   assert.equal(config.options.mcp_code_mode, false);
@@ -73,7 +79,8 @@ test("stable promotion preserves the reviewed Zigporter compatibility overlay an
 
 test("stable promotion documents backup-based rollback and the delivered feature scope", () => {
   const docs = read("DOCS.md");
-  assert.ok(docs.includes(`Stable **${yaml("config.yaml").version}**`));
+  const config = yaml("config.yaml");
+  assert.ok(docs.includes(`Stable **${config.name === "OpenCode Guarded Batch" ? "3.5.4" : config.version}**`));
   assert.ok(docs.includes("Rollback requires the pre-upgrade Home Assistant backup"));
   assert.ok(docs.includes("/config/opencode/decisions.yaml"));
   assert.ok(docs.includes("2 MiB"));

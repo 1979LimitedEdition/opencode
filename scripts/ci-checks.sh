@@ -24,6 +24,7 @@ export HA_EDITOR_TEST_DEPS
 HA_EDITOR_TEST_DEPS="$(mktemp -d)"
 trap 'rm -rf "$HA_EDITOR_TEST_DEPS"' EXIT
 npm ci --include=dev --prefix "$addon/rootfs/opt/opencode-v2-homeassistant" --no-audit --no-fund
+node "$addon/rootfs/opt/opencode-v2-homeassistant/scripts/compat-pacote-tar.cjs"
 npm run verify:versions --prefix "$addon/rootfs/opt/opencode-v2-homeassistant"
 npm ci --ignore-scripts --prefix "$addon/rootfs/opt/ha-mcp-server" --no-audit --no-fund
 npm ci --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund \

@@ -267,6 +267,7 @@ RUN apt-get update \
 # Copy package.json files first for better layer caching
 # Changes to server code won't invalidate npm install cache
 COPY rootfs/opt/opencode-v2-homeassistant/package*.json /opt/opencode-v2-homeassistant/
+COPY rootfs/opt/opencode-v2-homeassistant/scripts/compat-pacote-tar.cjs /opt/opencode-v2-homeassistant/scripts/
 COPY rootfs/opt/ha-mcp-server/package*.json /opt/ha-mcp-server/
 COPY rootfs/opt/ha-lsp-server/package*.json /opt/ha-lsp-server/
 COPY rootfs/opt/ppq-private-runtime/package*.json /opt/ppq-private-runtime/
@@ -289,7 +290,8 @@ RUN cd /opt/ppq-private-runtime \
 # The V2 package lock is committed; matching CLI/plugin pins are also asserted
 # by its verify:versions script and the add-on runtime contract tests.
 RUN set -e; \
-    (cd /opt/opencode-v2-homeassistant && npm ci --omit=dev --no-audit --no-fund) & V2_INSTALL_PID=$!; \
+    (cd /opt/opencode-v2-homeassistant && npm ci --omit=dev --no-audit --no-fund \
+        && node scripts/compat-pacote-tar.cjs) & V2_INSTALL_PID=$!; \
     (cd /opt/ha-mcp-server && npm ci --omit=dev --no-audit --no-fund) & MCP_INSTALL_PID=$!; \
     (cd /opt/ha-lsp-server && npm ci --omit=dev --no-audit --no-fund) & LSP_INSTALL_PID=$!; \
     wait "${V2_INSTALL_PID}"; \

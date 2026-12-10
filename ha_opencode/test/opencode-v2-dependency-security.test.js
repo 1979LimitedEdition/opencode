@@ -69,6 +69,12 @@ test("npm workspace discovery and package packing work with the patched matching
   assert.deepEqual(files.sort(), ["lib/index.js", "package.json"]);
   const tarball = await require("pacote").tarball(packRoot, { Arborist, cache: join(path, "cache"), ignoreScripts: true });
   assert.ok(tarball.length > 0);
+  const archive = join(path, "package.tgz");
+  const unpacked = join(path, "unpacked");
+  await writeFile(archive, tarball);
+  await require("pacote").extract(archive, unpacked, { cache: join(path, "cache"), ignoreScripts: true });
+  assert.equal(fs.readFileSync(join(unpacked, "lib/index.js"), "utf8"), "export default 1;");
+  assert.equal(fs.existsSync(join(unpacked, "lib/private.txt")), false);
   const cacache = require("cacache");
   const cache = join(path, "cache");
   await cacache.put(cache, "matching-fixture", "fixture bytes");
