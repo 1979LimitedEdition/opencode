@@ -8,14 +8,14 @@ import { join } from "node:path";
 
 const root = process.env.SAFE_WRITE_FIXTURE_ROOT;
 if (!root) throw new Error("Missing safe-write fixture root");
-const original = Object.fromEntries(["readFileSync", "writeFileSync", "copyFileSync", "unlinkSync", "existsSync", "mkdirSync", "appendFileSync", "lstatSync", "openSync", "renameSync", "rmdirSync", "readdirSync", "linkSync"].map(name => [name, fs[name]]));
+const original = Object.fromEntries(["readFileSync", "writeFileSync", "copyFileSync", "unlinkSync", "existsSync", "mkdirSync", "appendFileSync", "lstatSync", "openSync", "renameSync", "rmdirSync", "readdirSync", "opendirSync", "linkSync"].map(name => [name, fs[name]]));
 const state = () => JSON.parse(original.readFileSync(join(root, "state.json"), "utf8"));
 const record = event => original.appendFileSync(join(root, "trace.jsonl"), JSON.stringify(event) + "\n");
 const translate = file => typeof file === "string" && (file === "/homeassistant" || file.startsWith("/homeassistant/"))
   ? join(root, "config", file.slice("/homeassistant".length)) : file;
 const inConfig = file => translate(file) !== file;
 
-for (const name of ["readFileSync", "existsSync", "lstatSync", "readdirSync"]) fs[name] = (file, ...args) => original[name](translate(file), ...args);
+for (const name of ["readFileSync", "existsSync", "lstatSync", "readdirSync", "opendirSync"]) fs[name] = (file, ...args) => original[name](translate(file), ...args);
 for (const name of ["writeFileSync", "unlinkSync", "mkdirSync", "rmdirSync"]) fs[name] = (file, ...args) => {
   if (inConfig(file)) record({ operation: name, path: file });
   return original[name](translate(file), ...args);
